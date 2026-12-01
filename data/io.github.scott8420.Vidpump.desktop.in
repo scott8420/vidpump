@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Vidpump
+GenericName=Video Converter
+Comment=Convert videos to H.264 + AAC so Jellyfin direct-plays them
+Exec=@BINDIR@/vidpump %F
+Icon=io.github.scott8420.Vidpump
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=hevc;h264;mkv;ffmpeg;convert;jellyfin;
+MimeType=video/x-matroska;video/mp4;video/quicktime;video/x-msvideo;video/webm;video/mp2t;
+StartupNotify=true
+StartupWMClass=io.github.scott8420.Vidpump

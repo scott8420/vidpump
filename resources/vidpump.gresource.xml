@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Vidpump's resource bundle. Icons under the freedesktop icon-theme shape
+     (GTK's lookup is rigid about the trailing scalable/apps/), so App passes
+     /io/github/scott8420/Vidpump/icons to add_resource_path and GTK appends
+     the rest. The prefix mirrors the app id. look.css is the look stone's skin.
+     docs/resources-and-dialog-lifetime.md, docs/the-look.md. -->
+<gresources>
+  <gresource prefix="/io/github/scott8420/Vidpump/icons/scalable/apps">
+    <file preprocess="xml-stripblanks" alias="vidpump-logo-symbolic.svg">icons/scalable/apps/vidpump-logo-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="vidpump-hero-pump.svg">icons/scalable/apps/vidpump-hero-pump.svg</file>
+    <file preprocess="xml-stripblanks" alias="vidpump-hero-done.svg">icons/scalable/apps/vidpump-hero-done.svg</file>
+  </gresource>
+  <gresource prefix="/io/github/scott8420/Vidpump">
+    <file>look.css</file>
+  </gresource>
+</gresources>

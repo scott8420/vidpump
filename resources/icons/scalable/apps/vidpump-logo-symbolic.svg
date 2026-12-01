@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- Vidpump: a film frame with a play mark, and the arrow it is pumped out
+       along. currentColor throughout so GTK recolours it to the foreground. -->
+  <g fill="currentColor">
+    <path d="M2.5 2h7A1.5 1.5 0 0 1 11 3.5v6A1.5 1.5 0 0 1 9.5 11h-7A1.5 1.5 0 0 1 1 9.5v-6A1.5 1.5 0 0 1 2.5 2zm0 1.2a.3.3 0 0 0-.3.3v6c0 .17.13.3.3.3h7a.3.3 0 0 0 .3-.3v-6a.3.3 0 0 0-.3-.3z"/>
+    <path d="M4.6 4.6v3.8L8 6.5z"/>
+    <path d="M12 6.2h1.3v5.6h1.2L12.65 15 10.8 11.8H12z"/>
+  </g>
+</svg>

@@ -3,6 +3,7 @@
 #include "model/Look.hpp"
 #include "model/Media.hpp"
 #include "model/Pump.hpp"
+#include "model/Queue.hpp"
 #include "Runner.hpp"
 
 #include <gtkmm/applicationwindow.h>
@@ -12,8 +13,8 @@
 
 #include <chrono>
 #include <memory>
-#include <optional>
 #include <string>
+#include <vector>
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shell -- the Vidpump window, split across TUs by CATEGORY (Cairn's shape).
@@ -21,23 +22,26 @@
 //
 //   Zones    -- construction: window, header, the look's sidebar, the pages.
 //               src/Shell_zones.cpp
-//   Bindings -- the win.* actions, the drop target.  src/Shell_bindings.cpp
+//   Bindings -- the win.* actions, the drop target, the undo keys.
+//               src/Shell_bindings.cpp
 //   Handlers -- what a user action does (on_*).      src/Shell_handlers.cpp
-//   Helpers  -- probe / pump orchestration, painting. src/Shell_helpers.cpp
+//   Helpers  -- probe / pump orchestration.          src/Shell_helpers.cpp
+//   Paint    -- the queue, the detail cards, progress, results.
+//               src/Shell_paint.cpp
 //   Glue     -- ctor + build_ui().                    src/Shell.cpp
 //
 // Finding things
-//   "Where does a file get looked at?"   -> Shell_helpers.cpp (load_file -> on probe done)
-//   "Where does ffmpeg start / stop?"    -> Shell_helpers.cpp (start_pump / pump_finished)
-//   "Where is the progress painted?"     -> Shell_helpers.cpp (paint_progress)
-//   "Where are the cards built?"         -> Shell_helpers.cpp (paint_loaded)
-//   "Where is the sidebar built?"        -> Shell_zones.cpp   (build_nav)
+//   "Where do files join the queue?"     -> Shell_helpers.cpp (add_paths -> model::queue::add)
+//   "Where does a file get looked at?"   -> Shell_helpers.cpp (probe_next -> probe_done)
+//   "Where does the batch go to the next?" -> Shell_helpers.cpp (run_next / pump_finished)
+//   "Where are the rows / cards built?"  -> Shell_paint.cpp   (paint_queue / paint_detail)
+//   "Where does Ctrl+Z go?"              -> Shell_bindings.cpp (the window's keys) + on_undo
 //
 // The Convert page is the look's three states (model::look::PageStates):
-//   start    nothing open: hero + "Open" orb.  A file open: its cards, the
-//            verdict, a "Convert" orb.  (Two children of one inner stack.)
-//   running  the percentage, a progress bar, speed + time left, Stop.
-//   results  done / stopped / failed, before -> after, Show in Files, Again.
+//   start    the queue empty: hero + "Add Videos" orb.  Otherwise the queue:
+//            rows, a toolbar, the selected file's cards, "Convert N" orb.
+//   running  "2 of 5", the file, percent, bar, speed + time left, Stop.
+//   results  converted / skipped / failed, sizes, Show in Files, Back.
 // ─────────────────────────────────────────────────────────────────────────────
 namespace vidpump {
 
@@ -49,88 +53,115 @@ public:
     Shell();
     ~Shell() override;
 
-    void build_ui();                              // category: glue
-    void open_path(const std::string& path);      // category: handler: a file from outside (argv, Open With)
+    void build_ui();                                  // category: glue
+    void open_paths(const std::vector<std::string>& paths);   // category: handler: from outside (argv, Open With)
 
 private:
     // ── zones ──────────────────────────────────────────────────────────────
-    void build_shell();                           // category: zone: window + header + body
-    void build_nav();                             // category: zone: the look's sidebar from model::look::vidpump_nav
-    void build_convert_page();                    // category: zone: start / running / results
-    Glib::RefPtr<Gio::Menu> build_menu();         // category: zone: hamburger model
+    void build_shell();                               // category: zone: window + header + body
+    void build_nav();                                 // category: zone: the look's sidebar
+    void build_convert_page();                        // category: zone: start / running / results
+    Glib::RefPtr<Gio::Menu> build_menu();             // category: zone: hamburger model
 
     // ── bindings ───────────────────────────────────────────────────────────
-    void bind_actions();                          // category: bindings: win.* + drop target
+    void bind_actions();                              // category: bindings: win.*, drop, undo keys
 
     // ── handlers ───────────────────────────────────────────────────────────
-    void on_nav(const std::string& id);           // category: handler: sidebar row -> page + tint
-    void on_open();                               // category: handler: the file dialog
-    void on_convert();                            // category: handler: the orb (file open, convertible)
-    void on_stop();                               // category: handler: Stop -- kill, delete the .part
-    void on_again();                              // category: handler: results -> start (keeps nothing)
-    void on_show_in_files();                      // category: handler: the finished file's folder
-    bool on_close_request() override;             // category: handler: running? ask first
-    void on_dump_registry();                      // category: handler
-    void on_about();                              // category: handler
-    void on_shortcuts();                          // category: handler
+    void on_nav(const std::string& id);               // category: handler
+    void on_open();                                   // category: handler: pick files -> the queue
+    void on_open_folder();                            // category: handler: pick a folder -> its videos
+    void on_remove();                                 // category: handler: the selected row
+    void on_move_up();                                // category: handler
+    void on_move_down();                              // category: handler
+    void on_clear_finished();                         // category: handler
+    void on_undo();                                   // category: handler
+    void on_redo();                                   // category: handler
+    void on_convert();                                // category: handler: the orb -- the whole batch
+    void on_stop();                                   // category: handler: stop the batch
+    void on_again();                                  // category: handler: results -> the queue
+    void on_show_in_files();                          // category: handler
+    bool on_close_request() override;                 // category: handler: running? ask first
+    void on_dump_registry();                          // category: handler
+    void on_about();                                  // category: handler
+    void on_shortcuts();                              // category: handler
 
     // ── helpers ────────────────────────────────────────────────────────────
-    void check_tools();                           // category: helper: ffmpeg / ffprobe / libx264 present?
-    void load_file(const std::string& path);      // category: helper: ffprobe it (async)
-    void probe_done(const std::string& path, bool ok, const std::string& out, const std::string& err);   // category: helper
-    void start_pump();                            // category: helper: the .part, the argv, the Runner
-    void pump_line(const std::string& line);      // category: helper: -progress lines -> repaint
-    void pump_finished(bool ok, bool stopped, const std::string& err);   // category: helper: rename / delete, results
-    void paint_empty();                           // category: helper: start state, nothing open
-    void paint_loaded();                          // category: helper: start state, the file's cards
-    void paint_progress();                        // category: helper: the running state
-    void paint_results();                         // category: helper: the results state
-    void show_state();                            // category: helper: the stack child from m_states
-    void update_actions();                        // category: helper: grey Open / Convert / Stop
+    void check_tools();                               // category: helper: ffmpeg / ffprobe / libx264
+    void add_paths(const std::vector<std::string>& paths);   // category: helper: expand folders, add, select
+    void probe_next();                                // category: helper: one ffprobe at a time
+    void probe_done(const std::string& id, bool ok, const std::string& out, const std::string& err);   // category: helper
+    void run_next();                                  // category: helper: the next Waiting row, or the results
+    void pump_line(const std::string& line);          // category: helper
+    void pump_finished(bool ok, bool stopped, const std::string& err);   // category: helper
+    void select(const std::string& id);               // category: helper: the selection (after a repaint)
+    void update_actions();                            // category: helper: grey what can't run now
     void show_error(const std::string& heading, const std::string& detail);   // category: helper
+
+    // ── paint ──────────────────────────────────────────────────────────────
+    void queue_repaint();                             // category: paint: one repaint per idle
+    void paint_start();                               // category: paint: empty or the queue
+    void paint_queue();                               // category: paint: the rows + the summary
+    void paint_detail();                              // category: paint: the selected file's cards
+    void paint_progress();                            // category: paint: the running state
+    void paint_results();                             // category: paint: the batch's results
+    void show_state();                                // category: paint: the stack child from m_states
 
     // Titlebar.
     widgets::Button     m_logo_button;
     widgets::MenuButton m_menu_button;
 
     // Body: the look's sidebar | the pages.
-    widgets::Box     m_body;          // horizontal
-    widgets::Box     m_side;          // vertical: brand + list (.sidebar-pane)
+    widgets::Box     m_body;
+    widgets::Box     m_side;
     widgets::ListBox m_nav;
     widgets::Stack   m_pages;
     std::vector<model::look::NavEntry> m_nav_entries;
-    std::string      m_tint;          // the window's current .tint-<name>
+    std::string      m_tint;
 
     // The Convert page.
     model::look::PageStates m_states;
     widgets::Stack   m_conv;          // start / running / results
-    widgets::Stack   m_start;         // empty / loaded
-    widgets::Box     m_loaded;        // rebuilt by paint_loaded
-    widgets::Label   m_run_pct;
+    widgets::Stack   m_start;         // empty / queue
+    widgets::Label   m_q_title;       // "5 videos"
+    widgets::Label   m_q_summary;     // "3 to convert · 1 ready · 1 skipped"
+    widgets::ListBox m_list;
+    widgets::Box     m_detail;        // the selected file's cards (rebuilt)
+    widgets::Label   m_q_note;        // "Stopped -- ..." / the tools problem
+    widgets::Button  m_orb;           // "Convert 3"
+    widgets::Label   m_run_batch;     // "2 of 5"
     widgets::Label   m_run_name;
+    widgets::Label   m_run_pct;
     widgets::ProgressBar m_run_bar;
     widgets::Label   m_run_caption;
-    widgets::Box     m_results;       // rebuilt by paint_results
-    Gtk::Label*      m_tools_note = nullptr;   // the empty state: "ffmpeg is missing ..."
+    widgets::Box     m_results;       // rebuilt
+    Gtk::Label*      m_tools_note = nullptr;   // the empty state's
 
-    // What's open, and the run.
-    std::string                    m_path;          // "" = nothing open
-    std::optional<model::MediaInfo> m_info;
-    model::Assessment              m_assess;
-    bool                           m_probing = false;
-    std::string                    m_tools_problem; // "" = ffmpeg, ffprobe, libx264 all there
-    bool                           m_has_x264 = true, m_has_aac = true;   // until check_tools says otherwise
-    Runner                         m_runner;
-    model::ProgressReader          m_progress;
-    std::string                    m_out, m_part;
+    // The queue (s002). Declaration order: the store before its journal.
+    model::Queue        m_queue;
+    model::QueueJournal m_journal{m_queue};
+    std::string         m_sel;                 // the selected row ("" = none)
+    bool                m_painting = false;    // a repaint selects rows: not a user choice
+    bool                m_repaint_queued = false;
+    std::string         m_probing;             // the row ffprobe is looking at ("" = none)
+
+    // The tools.
+    std::string m_tools_problem;
+    bool        m_has_x264 = true, m_has_aac = true;
+
+    // The batch.
+    Runner                   m_runner;
+    model::ProgressReader    m_progress;
+    std::string              m_run_id;          // the row converting ("" = none)
+    std::string              m_out, m_part;
     std::chrono::steady_clock::time_point m_started{};
-    double                         m_took = 0;      // seconds, for results
-    enum class Outcome { Done, Stopped, Failed } m_outcome = Outcome::Done;
-    std::string                    m_fail_text;
+    int                      m_batch_total = 0, m_batch_at = 0;
+    std::vector<std::string> m_batch;           // the rows this batch touched
+    bool                     m_quitting = false;
+    bool                     m_just_stopped = false;
 
-    Glib::RefPtr<Gio::SimpleAction> m_act_open, m_act_convert, m_act_stop;
-    bool m_quitting = false;
-    bool m_just_stopped = false;   // the loaded page says so once
+    Glib::RefPtr<Gio::Menu> m_edit_menu;
+    Glib::RefPtr<Gio::SimpleAction> m_act_open, m_act_open_folder, m_act_remove, m_act_up, m_act_down,
+                                    m_act_clear, m_act_undo, m_act_redo, m_act_convert, m_act_stop;
 
     std::unique_ptr<AboutWindow>     m_about;
     std::unique_ptr<ShortcutsDialog> m_shortcuts;

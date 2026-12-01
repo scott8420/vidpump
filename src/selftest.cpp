@@ -6,9 +6,11 @@
 #include "model/Look.hpp"
 #include "model/Media.hpp"
 #include "model/Pump.hpp"
+#include "model/Queue.hpp"
 #include "model/Shortcuts.hpp"
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -273,6 +275,111 @@ int main() {
         check("labels: size", model::format_size(4200000000LL) == "4.2 GB" &&
                               model::format_size(880000000) == "880 MB");
         check("tail: last 2 non-empty lines", model::tail_lines("a\n\nb\nc\n\n", 2) == "b\nc");
+    }
+
+    // ── the queue: every verb through the one door, undo / redo exact ────────
+    {
+        struct F {
+            model::Queue q;
+            model::QueueJournal j{q};
+            F() { q.set_door([this] { return j.open(); }); }
+        };
+        auto names = [](const model::Queue& q) {
+            std::string o;
+            for (const auto& id : q.ids()) o += model::queue::file_name(q.get(id)->path) + ",";
+            return o;
+        };
+        auto snap = [](const model::Queue& q) {
+            std::vector<std::pair<std::string, model::Job>> v;
+            for (const auto& id : q.ids()) v.push_back({id, *q.get(id)});
+            return v;
+        };
+        {
+            F f;
+            auto made = model::queue::add(f.j, f.q, {"/v/A.mkv", "/v/B.mkv", "/v/C.mkv"});
+            check("queue/add: three rows, in order", made.size() == 3 && names(f.q) == "A.mkv,B.mkv,C.mkv,",
+                  names(f.q));
+            check("queue/add: one step, labelled", f.j.size() == 1 && f.j.undo_label() == "Add 3 Videos",
+                  f.j.undo_label());
+            check("queue/add: a path already queued is passed over",
+                  model::queue::add(f.j, f.q, {"/v/B.mkv"}).empty() && f.j.size() == 1);
+            model::queue::add(f.j, f.q, {"/v/D.mkv"});
+            check("queue/add: one file names it", f.j.undo_label() == "Add “D.mkv”", f.j.undo_label());
+            f.j.undo();
+            check("queue/add: undo takes it off", names(f.q) == "A.mkv,B.mkv,C.mkv,");
+            f.j.redo();
+            check("queue/add: redo puts it back, same id", names(f.q) == "A.mkv,B.mkv,C.mkv,D.mkv,");
+            check("queue: no write around the door", f.q.strays() == 0);
+        }
+        {
+            F f;
+            auto ids = model::queue::add(f.j, f.q, {"/v/A.mkv", "/v/B.mkv", "/v/C.mkv"});
+            const auto before = snap(f.q);
+            check("queue/remove: the middle one", model::queue::remove(f.j, f.q, {ids[1]}) &&
+                  names(f.q) == "A.mkv,C.mkv,", names(f.q));
+            check("queue/remove: labelled", f.j.undo_label() == "Remove “B.mkv”", f.j.undo_label());
+            f.j.undo();
+            check("queue/remove: undo -- back in its place, same id", snap(f.q) == before);
+            f.q.status(ids[0]).state = model::JobState::Running;
+            check("queue/remove: a running row is refused", !model::queue::remove(f.j, f.q, {ids[0]}) &&
+                  f.q.count() == 3);
+            check("queue/remove: the rest still go", model::queue::remove(f.j, f.q, {ids[0], ids[2]}) &&
+                  names(f.q) == "A.mkv,B.mkv,", names(f.q));
+            check("queue/neighbour: below, else above",
+                  model::queue::neighbour(f.q, ids[0]) == ids[1] && model::queue::neighbour(f.q, ids[1]) == ids[0]);
+        }
+        {
+            F f;
+            auto ids = model::queue::add(f.j, f.q, {"/v/A.mkv", "/v/B.mkv", "/v/C.mkv"});
+            check("queue/move: down", model::queue::move_down(f.j, f.q, ids[0]) && names(f.q) == "B.mkv,A.mkv,C.mkv,",
+                  names(f.q));
+            check("queue/move: up", model::queue::move_up(f.j, f.q, ids[2]) && names(f.q) == "B.mkv,C.mkv,A.mkv,",
+                  names(f.q));
+            check("queue/move: refused at the ends, no step",
+                  !model::queue::move_up(f.j, f.q, ids[1]) && !model::queue::move_down(f.j, f.q, ids[0]) &&
+                  f.j.size() == 3);
+            f.j.undo(); f.j.undo();
+            check("queue/move: undo twice -- the first order", names(f.q) == "A.mkv,B.mkv,C.mkv,", names(f.q));
+        }
+        {
+            F f;
+            auto ids = model::queue::add(f.j, f.q, {"/v/A.mkv", "/v/B.mkv", "/v/C.mkv", "/v/D.mkv"});
+            f.q.status(ids[0]).state = model::JobState::Done;
+            f.q.status(ids[1]).state = model::JobState::Waiting;
+            f.q.status(ids[2]).state = model::JobState::Skipped;
+            f.q.status(ids[3]).state = model::JobState::Waiting;
+            check("queue: next waiting is the first in order", f.q.next_waiting() == ids[1]);
+            check("queue/clear finished: done + skipped go", model::queue::clear_finished(f.j, f.q) &&
+                  names(f.q) == "B.mkv,D.mkv,", names(f.q));
+            f.j.undo();
+            check("queue/clear finished: undo -- back, statuses with them",
+                  names(f.q) == "A.mkv,B.mkv,C.mkv,D.mkv," &&
+                  f.q.find_status(ids[0])->state == model::JobState::Done);
+            model::queue::move_down(f.j, f.q, ids[1]);
+            model::queue::move_down(f.j, f.q, ids[1]);
+            check("queue: next waiting follows the order", f.q.next_waiting() == ids[3]);
+            check("queue: no write around the door", f.q.strays() == 0);
+            f.q.put("stray", model::Job{"/x.mkv", 99});
+            check("queue: a write around the door is a stray", f.q.strays() == 1);
+        }
+        check("video: .mkv .MP4 yes", model::looks_like_video("/a/b.mkv") && model::looks_like_video("/a/B.MP4"));
+        check("video: ours and .part no", !model::looks_like_video("/a/b.h264.mkv") &&
+              !model::looks_like_video("/a/b.h264 (2).mkv") && !model::looks_like_video("/a/b.mkv.part"));
+        check("video: .srt no", !model::looks_like_video("/a/b.srt"));
+        {
+            namespace fs = std::filesystem;
+            const fs::path root = fs::temp_directory_path() / "vidpump_selftest_tree";
+            fs::remove_all(root);
+            fs::create_directories(root / "Season 1");
+            for (const char* f : {"b.mkv", "a.mp4", "notes.txt", "a.h264.mkv", "Season 1/e1.mkv"})
+                std::ofstream(root / f) << "x";
+            const auto got = model::expand_paths({root.string(), "/elsewhere/single.mkv"});
+            std::string o;
+            for (const auto& g : got) o += fs::path(g).filename().string() + ",";
+            check("folder: videos under it, sorted, recursive; a file passes through",
+                  o == "e1.mkv,a.mp4,b.mkv,single.mkv,", o);
+            fs::remove_all(root);
+        }
     }
 
     // ── the look: sidebar, tints, stylesheet ─────────────────────────────────

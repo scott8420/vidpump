@@ -106,7 +106,7 @@ void Shell::build_convert_page() {  // zone: start / running / results
     m_conv.set_transition_type(Gtk::StackTransitionType::CROSSFADE);
     m_conv.set_transition_duration(180);
 
-    // ── start: empty | loaded ───────────────────────────────────────────────
+    // ── start, empty: the hero ──────────────────────────────────────────────
     {
         Gtk::Widget* outer = nullptr;
         auto* col = column(outer);
@@ -116,14 +116,20 @@ void Shell::build_convert_page() {  // zone: start / running / results
         auto* title = Gtk::make_managed<Gtk::Label>("Vidpump");
         title->add_css_class("hero-title");
         auto* sub = Gtk::make_managed<Gtk::Label>(
-            "Drop a video here, or open one.\nIt comes out H.264 + AAC, ready to direct-play.");
+            "Drop videos or a folder here, or add them.\n"
+            "They come out H.264 + AAC, ready to direct-play.");
         sub->add_css_class("hero-sub");
         sub->set_justify(Gtk::Justification::CENTER);
-        auto* orb = Gtk::make_managed<Gtk::Button>("Open");
+        auto* orb = Gtk::make_managed<Gtk::Button>("Add");
         orb->add_css_class("orb");
         orb->set_halign(Gtk::Align::CENTER);
         orb->set_margin_top(10);
+        orb->set_tooltip_text("Add videos (Ctrl+O)");
         orb->set_action_name("win.open");
+        auto* folder = Gtk::make_managed<Gtk::Button>("Add a Folder...");
+        folder->add_css_class("ghost");
+        folder->set_halign(Gtk::Align::CENTER);
+        folder->set_action_name("win.open-folder");
         m_tools_note = Gtk::make_managed<Gtk::Label>();
         m_tools_note->add_css_class("note");
         m_tools_note->set_wrap(true);
@@ -135,15 +141,76 @@ void Shell::build_convert_page() {  // zone: start / running / results
         col->append(*title);
         col->append(*sub);
         col->append(*orb);
+        col->append(*folder);
         col->append(*m_tools_note);
         m_start.add(*outer, "empty");
     }
+
+    // ── start, the queue ────────────────────────────────────────────────────
     {
-        Gtk::Widget* outer = nullptr;
-        auto* col = column(outer);
-        m_loaded.set_halign(Gtk::Align::CENTER);
-        col->append(m_loaded);
-        m_start.add(*outer, "loaded");
+        auto* page = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 10);
+        page->set_margin_start(28);
+        page->set_margin_end(28);
+        page->set_margin_top(16);
+        page->set_margin_bottom(20);
+
+        auto* head = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 12);
+        auto* titles = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 2);
+        titles->set_hexpand(true);
+        m_q_title.add_css_class("hero-title");
+        m_q_title.set_xalign(0.0f);
+        m_q_summary.add_css_class("hero-caption");
+        m_q_summary.set_xalign(0.0f);
+        titles->append(m_q_title);
+        titles->append(m_q_summary);
+        head->append(*titles);
+        m_orb.set_label("Convert");
+        m_orb.add_css_class("orb");
+        m_orb.set_valign(Gtk::Align::CENTER);
+        m_orb.set_action_name("win.convert");
+        m_orb.set_tooltip_text("Convert every waiting video (Ctrl+Enter)");
+        head->append(m_orb);
+        page->append(*head);
+
+        // The toolbar: small quiet buttons, each a win.* action (so they grey
+        // with the action).
+        auto* tools = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
+        auto tool = [&](const char* label, const char* action, const char* tip) {
+            auto* b = Gtk::make_managed<Gtk::Button>(label);
+            b->add_css_class("ghost");
+            b->add_css_class("small");
+            b->set_action_name(action);
+            b->set_tooltip_text(tip);
+            tools->append(*b);
+        };
+        tool("Add...",          "win.open",          "Add videos (Ctrl+O)");
+        tool("Add Folder...",   "win.open-folder",   "Add every video in a folder (Ctrl+Shift+O)");
+        tool("Remove",          "win.remove",        "Remove the selected video (Delete)");
+        tool("↑",          "win.move-up",       "Move up (Alt+Up)");
+        tool("↓",          "win.move-down",     "Move down (Alt+Down)");
+        tool("Clear Finished",  "win.clear-finished","Take done, ready and skipped videos off the list");
+        page->append(*tools);
+
+        auto* sc = Gtk::make_managed<Gtk::ScrolledWindow>();
+        sc->set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
+        sc->set_vexpand(true);
+        sc->set_min_content_height(150);
+        sc->add_css_class("detail");
+        m_list.set_selection_mode(Gtk::SelectionMode::SINGLE);
+        m_list.add_css_class("queue-list");
+        sc->set_child(m_list);
+        page->append(*sc);
+
+        m_q_note.add_css_class("note");
+        m_q_note.set_wrap(true);
+        m_q_note.set_xalign(0.0f);
+        m_q_note.set_selectable(true);
+        m_q_note.set_visible(false);
+        page->append(m_q_note);
+
+        m_detail.set_vexpand(false);
+        page->append(m_detail);
+        m_start.add(*page, "queue");
     }
     m_start.set_transition_type(Gtk::StackTransitionType::CROSSFADE);
     m_conv.add(m_start, model::look::name(model::look::State::Start));
@@ -152,6 +219,7 @@ void Shell::build_convert_page() {  // zone: start / running / results
     {
         Gtk::Widget* outer = nullptr;
         auto* col = column(outer);
+        m_run_batch.add_css_class("hero-caption");
         m_run_name.add_css_class("hero-sub");
         m_run_name.set_ellipsize(Pango::EllipsizeMode::MIDDLE);
         m_run_name.set_max_width_chars(50);
@@ -164,6 +232,8 @@ void Shell::build_convert_page() {  // zone: start / running / results
         stop->set_halign(Gtk::Align::CENTER);
         stop->set_margin_top(14);
         stop->set_action_name("win.stop");
+        stop->set_tooltip_text("Stop the batch -- the unfinished file is removed (Ctrl+.)");
+        col->append(m_run_batch);
         col->append(m_run_name);
         col->append(m_run_pct);
         col->append(m_run_bar);
@@ -186,11 +256,21 @@ void Shell::build_convert_page() {  // zone: start / running / results
 
 Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     auto menu = Gio::Menu::create();
-    auto file = Gio::Menu::create();
-    file->append("_Open Video...", "win.open");
-    file->append("_Convert", "win.convert");
-    file->append("_Stop", "win.stop");
-    menu->append_section(file);
+    // Edit: Undo / Redo, re-labelled live by update_actions ("Undo Add 3 Videos").
+    m_edit_menu = Gio::Menu::create();
+    m_edit_menu->append("_Undo", "win.undo");
+    m_edit_menu->append("_Redo", "win.redo");
+    menu->append_section(m_edit_menu);
+    auto queue = Gio::Menu::create();
+    queue->append("_Add Videos...", "win.open");
+    queue->append("Add a _Folder...", "win.open-folder");
+    queue->append("_Remove", "win.remove");
+    queue->append("Clear _Finished", "win.clear-finished");
+    menu->append_section(queue);
+    auto run = Gio::Menu::create();
+    run->append("_Convert", "win.convert");
+    run->append("_Stop", "win.stop");
+    menu->append_section(run);
     auto general = Gio::Menu::create();
     general->append("_Keyboard Shortcuts", "win.shortcuts");
     general->append("_About Vidpump", "win.about");

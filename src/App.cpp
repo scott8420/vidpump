@@ -44,13 +44,11 @@ void App::on_activate() { ensure_shell().present(); }
 void App::on_open(const Gio::Application::type_vec_files& files, const Glib::ustring&) {
     Shell& s = ensure_shell();
     s.present();
-    // One file at a time until the queue (s002): the first one wins.
-    for (const auto& f : files) {
-        const std::string p = f->get_path();
-        if (p.empty()) continue;
-        s.open_path(p);
-        break;
-    }
+    // Every file (or folder) joins the queue, one undo step.
+    std::vector<std::string> paths;
+    for (const auto& f : files)
+        if (auto p = f->get_path(); !p.empty()) paths.push_back(p);
+    s.open_paths(paths);
 }
 
 Shell& App::ensure_shell() {

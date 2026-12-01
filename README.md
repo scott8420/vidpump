@@ -3,8 +3,10 @@
 Videos in, **H.264 + AAC** out, so Jellyfin direct-plays them in a browser
 instead of making the server transcode.
 
-Open (or drop) a video. Vidpump shows what's inside (video codec, bit depth,
-HDR, audio tracks, subtitles) and what it'll do with it:
+Add (or drop) videos or whole folders. Each one is looked at (video codec,
+bit depth, HDR, audio tracks, subtitles) and gets a verdict; Convert works
+down the list, one after another. Add, Remove, Move and Clear Finished are
+undoable (Ctrl+Z).
 
 | The file | Vidpump |
 |---|---|

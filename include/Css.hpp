@@ -14,6 +14,8 @@ inline const char* VIDPUMP_CSS = R"CSS(
         min-height: 12px; min-width: 12px; border-radius: 9999px; border: none;
         background-image: linear-gradient(90deg, #7dd3fc 0%, #38bdf8 55%, #0284c7 100%);
     }
+    window.look .queue-list row { border-radius: 10px; margin: 2px 4px; padding: 2px 0; }
+    window.look .queue-list row:selected { background-color: rgba(255,255,255,0.16); }
     window.look .status-chip.dim { color: rgba(244,241,251,0.60); }
 )CSS";
 

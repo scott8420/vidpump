@@ -10,11 +10,15 @@
 #include <gtkmm/filelauncher.h>
 #include <giomm/liststore.h>
 
-// Shell_handlers.cpp -- HANDLERS. What a user action does. The verbs on the
-// Convert page ask m_states first (PageStates) and repaint only when it moved,
-// so a double click on the orb can't start two runs.
+// Shell_handlers.cpp -- HANDLERS. What a user action does. Every change to
+// the list goes through model::queue (the journal's one door); the page's
+// state changes ask m_states first, so a double click can't start two runs.
 
 namespace vidpump {
+
+namespace {
+bool batch_running(const model::look::PageStates& s) { return s.state() == model::look::State::Running; }
+}
 
 void Shell::on_nav(const std::string& id) {
     if (!m_pages.get_child_by_name(id)) return;
@@ -28,9 +32,8 @@ void Shell::on_nav(const std::string& id) {
 }
 
 void Shell::on_open() {
-    if (m_runner.running() || m_probing) return;
     auto dialog = Gtk::FileDialog::create();
-    dialog->set_title("Open a Video");
+    dialog->set_title("Add Videos");
     auto video = Gtk::FileFilter::create();
     video->set_name("Videos");
     video->add_mime_type("video/*");
@@ -44,29 +47,75 @@ void Shell::on_open() {
     filters->append(all);
     dialog->set_filters(filters);
     dialog->set_default_filter(video);
-    if (!m_path.empty())
-        dialog->set_initial_folder(Gio::File::create_for_path(m_path)->get_parent());
-    dialog->open(*this, [this, dialog](Glib::RefPtr<Gio::AsyncResult>& r) {
+    dialog->open_multiple(*this, [this, dialog](Glib::RefPtr<Gio::AsyncResult>& r) {
         try {
-            auto f = dialog->open_finish(r);
-            if (f) load_file(f->get_path());
+            std::vector<std::string> paths;
+            for (const auto& f : dialog->open_multiple_finish(r))
+                if (f) paths.push_back(f->get_path());
+            add_paths(paths);
         } catch (const Glib::Error&) {
-            // Cancelled: nothing to do.
+            // Cancelled.
         }
     });
 }
 
-void Shell::open_path(const std::string& path) {
-    if (m_runner.running() || m_probing) return;
-    if (m_states.state() == model::look::State::Results) { m_states.reset(); show_state(); }
-    load_file(path);
+void Shell::on_open_folder() {
+    auto dialog = Gtk::FileDialog::create();
+    dialog->set_title("Add a Folder of Videos");
+    dialog->select_folder(*this, [this, dialog](Glib::RefPtr<Gio::AsyncResult>& r) {
+        try {
+            if (auto f = dialog->select_folder_finish(r)) add_paths({f->get_path()});
+        } catch (const Glib::Error&) {
+        }
+    });
+}
+
+void Shell::open_paths(const std::vector<std::string>& paths) { add_paths(paths); }
+
+void Shell::on_remove() {
+    if (m_sel.empty()) return;
+    const auto next = model::queue::neighbour(m_queue, m_sel);
+    if (model::queue::remove(m_journal, m_queue, {m_sel})) {
+        m_sel = next;
+        m_journal.reselect(next.empty() ? std::vector<std::string>{} : std::vector<std::string>{next});
+    }
+}
+
+void Shell::on_move_up()   { if (!m_sel.empty()) model::queue::move_up(m_journal, m_queue, m_sel); }
+void Shell::on_move_down() { if (!m_sel.empty()) model::queue::move_down(m_journal, m_queue, m_sel); }
+
+void Shell::on_clear_finished() {
+    if (!model::queue::clear_finished(m_journal, m_queue)) return;
+    if (!m_queue.get(m_sel)) m_sel = m_queue.count() ? m_queue.ids().front() : std::string{};
+}
+
+// Undo / redo are off during a batch: the rows under ffmpeg must stay put.
+void Shell::on_undo() {
+    if (batch_running(m_states)) return;
+    auto r = m_journal.undo();
+    if (!r.done) return;
+    m_sel = r.selection.empty() ? std::string{} : r.selection.front();
+    if (auto lg = log::get(log::Area::Shell)) lg->info("undid: {}", r.label);
+}
+
+void Shell::on_redo() {
+    if (batch_running(m_states)) return;
+    auto r = m_journal.redo();
+    if (!r.done) return;
+    m_sel = r.selection.empty() ? std::string{} : r.selection.front();
+    if (auto lg = log::get(log::Area::Shell)) lg->info("redid: {}", r.label);
 }
 
 void Shell::on_convert() {
-    if (!m_info || m_runner.running()) return;
-    if (m_assess.verdict != model::Verdict::Convert && m_assess.verdict != model::Verdict::AudioOnly) return;
+    if (m_runner.running() || m_queue.next_waiting().empty()) return;
     if (!m_states.begin()) return;
-    start_pump();
+    m_batch.clear();
+    m_batch_total = int(m_queue.in_state(model::JobState::Waiting).size());
+    m_batch_at = 0;
+    m_just_stopped = false;
+    if (auto lg = log::get(log::Area::Pump)) lg->info("batch: {} video(s)", m_batch_total);
+    show_state();
+    run_next();
 }
 
 void Shell::on_stop() {
@@ -77,9 +126,7 @@ void Shell::on_stop() {
 
 void Shell::on_again() {
     if (!m_states.reset()) return;
-    m_path.clear();
-    m_info.reset();
-    paint_empty();
+    paint_start();
     show_state();
     update_actions();
 }
@@ -96,12 +143,11 @@ void Shell::on_show_in_files() {
 }
 
 // The window's X / Quit while ffmpeg runs: ask. "Stop and Quit" stops it and
-// closes only once pump_finished has removed the .part -- quitting first
-// would leave ffmpeg running with nobody to clean up after it.
+// closes only once pump_finished has removed the .part.
 bool Shell::on_close_request() {
     if (!m_runner.running() || m_quitting) return false;
     auto alert = Gtk::AlertDialog::create("A conversion is running.");
-    alert->set_detail("Stopping it removes the unfinished file.");
+    alert->set_detail("Stopping it removes the unfinished file. Finished ones stay.");
     alert->set_buttons({"Keep Converting", "Stop and Quit"});
     alert->set_cancel_button(0);
     alert->set_default_button(0);

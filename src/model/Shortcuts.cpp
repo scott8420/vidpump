@@ -108,21 +108,33 @@ const std::vector<ShortcutSpec>& shortcut_registry() {
     // carries one doc-only row so that half of the paradigm is exercised too.
     static const std::vector<ShortcutSpec> kReg = {
         // ── Convert ───────────────────────────────────────────────────────────
-        {"Convert", "win.open",    {"<Ctrl>o"},      "", "Open a video"},
-        {"Convert", "win.convert", {"<Ctrl>Return"}, "", "Convert the open video"},
-        {"Convert", "win.stop",    {"<Ctrl>period"}, "", "Stop the conversion (the partial file is removed)"},
-        // Doc-only: a gesture is not a GAction, but the reader still needs it.
-        {"Convert", "", {}, "Drop a file", "Open that video"},
+        {"Convert", "win.convert", {"<Ctrl>Return"}, "", "Convert every waiting video"},
+        {"Convert", "win.stop",    {"<Ctrl>period"}, "", "Stop the batch (the unfinished file is removed)"},
 
         // ── Diagnostics ───────────────────────────────────────────────────────
         {"Diagnostics", "win.dump-registry", {"<Ctrl>d"}, "",
          "Dump the widget registry to the log"},
+
+        // ── Edit ──────────────────────────────────────────────────────────────
+        // Doc-only ON PURPOSE: the window hears these (Shell_bindings.cpp), so
+        // a text box keeps its own Ctrl+Z.
+        {"Edit", "", {}, "Ctrl+Z", "Undo (add, remove, move, clear)"},
+        {"Edit", "", {}, "Ctrl+Shift+Z  /  Ctrl+Y", "Redo"},
 
         // ── General ───────────────────────────────────────────────────────────
         {"General", "win.shortcuts", {"<Ctrl>question", "<Ctrl>slash"}, "",
          "Keyboard shortcuts (this window)"},
         {"General", "win.about",     {"F1"}, "", "About Vidpump"},
         {"General", "win.quit",      {"<Ctrl>q"}, "", "Quit"},
+
+        // ── Queue ─────────────────────────────────────────────────────────────
+        {"Queue", "win.open",           {"<Ctrl>o"},        "", "Add videos"},
+        {"Queue", "win.open-folder",    {"<Ctrl><Shift>o"}, "", "Add every video in a folder"},
+        {"Queue", "win.remove",         {"Delete"},         "", "Remove the selected video"},
+        {"Queue", "win.move-up",        {"<Alt>Up"},        "", "Move it up"},
+        {"Queue", "win.move-down",      {"<Alt>Down"},      "", "Move it down"},
+        // Doc-only: a gesture is not a GAction, but the reader still needs it.
+        {"Queue", "", {}, "Drop files or folders", "Add them to the queue"},
     };
     return kReg;
 }

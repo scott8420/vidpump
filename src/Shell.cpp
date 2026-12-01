@@ -19,9 +19,15 @@ Shell::Shell()
       m_pages("shell.pages"),
       m_conv("convert.states"),
       m_start("convert.start"),
-      m_loaded("convert.loaded", Gtk::Orientation::VERTICAL, 14),
-      m_run_pct("convert.run.pct"),
+      m_q_title("convert.queue.title"),
+      m_q_summary("convert.queue.summary"),
+      m_list("convert.queue.list"),
+      m_detail("convert.queue.detail", Gtk::Orientation::VERTICAL, 10),
+      m_q_note("convert.queue.note"),
+      m_orb("convert.queue.orb"),
+      m_run_batch("convert.run.batch"),
       m_run_name("convert.run.name"),
+      m_run_pct("convert.run.pct"),
       m_run_bar("convert.run.bar"),
       m_run_caption("convert.run.caption"),
       m_results("convert.results", Gtk::Orientation::VERTICAL, 14) {
@@ -41,8 +47,8 @@ void Shell::build_ui() {
     build_shell();         // zone
     build_convert_page();  // zone
     build_nav();           // zone: after the pages it selects
-    bind_actions();        // bindings
-    paint_empty();
+    bind_actions();        // bindings: also wires queue <-> journal <-> UI
+    paint_start();
     show_state();
     update_actions();
     check_tools();         // async: ffmpeg -encoders

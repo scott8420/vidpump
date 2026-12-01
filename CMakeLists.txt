@@ -19,6 +19,7 @@ find_package(spdlog REQUIRED)
 add_library(vidpump_model STATIC
     src/model/Media.cpp       # ffprobe JSON -> MediaInfo -> the verdict
     src/model/Pump.cpp        # output naming, the ffmpeg command, progress
+    src/model/Queue.cpp       # the list of videos + its undoable verbs (s002)
     src/model/Look.cpp        # the look stone: page states, the sidebar as data
     src/model/Shortcuts.cpp   # the shortcut registry (one list, two consumers)
 )
@@ -66,6 +67,7 @@ add_executable(vidpump
     src/Shell_bindings.cpp
     src/Shell_handlers.cpp
     src/Shell_helpers.cpp
+    src/Shell_paint.cpp       # s002: the queue's rows, the cards, progress, results
     src/Runner.cpp            # runs ffprobe / ffmpeg off the main loop (Gio::Subprocess)
     src/AboutWindow.cpp
     src/ShortcutsDialog.cpp

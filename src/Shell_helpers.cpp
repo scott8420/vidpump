@@ -2,6 +2,7 @@
 #include "Log.hpp"
 
 #include <gtkmm/alertdialog.h>
+#include <giomm/file.h>
 #include <glibmm/main.h>
 #include <glibmm/miscutils.h>
 
@@ -140,14 +141,23 @@ void Shell::run_next() {
     }
     auto& st = m_queue.status(id);
     const std::string path = m_queue.get(id)->path;
+    // The settings as they are NOW: a change mid-batch applies from here.
+    // Replacing the original writes beside it, whatever the place says.
+    const auto& set = m_settings;
+    const std::string folder =
+        set.place == model::Place::Folder && !set.replace_original ? set.folder : std::string{};
+    if (!folder.empty()) {
+        std::error_code ec;
+        fs::create_directories(folder, ec);
+    }
     m_out  = model::output_path(path, [](const std::string& p) {
         std::error_code ec;
         return fs::exists(p, ec);
-    });
+    }, folder);
     m_part = model::part_path(m_out);
     m_progress = model::ProgressReader{};
     m_started = std::chrono::steady_clock::now();
-    const auto argv = model::ffmpeg_args(path, *st.info, st.assess, model::Recipe{}, m_part);
+    const auto argv = model::ffmpeg_args(path, *st.info, st.assess, model::recipe_from(set), m_part);
     std::string why;
     m_run_id = id;
     st.state = model::JobState::Running;
@@ -211,6 +221,8 @@ void Shell::pump_finished(bool ok, bool stopped, const std::string& err) {
         st.out = m_out;
         st.out_bytes = std::int64_t(fs::file_size(m_out, ec));
         st.error.clear();
+        st.note.clear();
+        if (m_settings.replace_original) replace_original(id);
     } else {
         st.state = model::JobState::Failed;
         if (st.error.empty()) st.error = model::tail_lines(err, 8);
@@ -220,6 +232,39 @@ void Shell::pump_finished(bool ok, bool stopped, const std::string& err) {
         lg->info("{} {} in {:.0f} s", id, ok ? "done" : "FAILED", st.took);
     queue_repaint();
     run_next();
+}
+
+// Replace the original (s003, a switch, off by default): the original goes to
+// the Trash -- never deleted -- and the new file takes its name. Any step that
+// fails leaves both files where they are and says so on the row.
+void Shell::replace_original(const std::string& id) {
+    auto& st = m_queue.status(id);
+    const auto job = m_queue.get(id);
+    if (!job) return;
+    const std::string original = job->path;
+    try {
+        Gio::File::create_for_path(original)->trash();
+    } catch (const Glib::Error& e) {
+        st.note = "The original stayed: the Trash couldn't take it (" + std::string(e.what()) + ").";
+        if (auto lg = log::get(log::Area::Pump)) lg->warn("trash {}: {}", original, e.what());
+        return;
+    }
+    if (auto lg = log::get(log::Area::Pump)) lg->info("trashed {}", original);
+    const std::string target = model::replace_target(original);
+    std::error_code ec;
+    if (fs::exists(target, ec)) {
+        st.note = "The original is in the Trash; " + fs::path(target).filename().string() +
+                  " is taken by another file, so the new one keeps its .h264 name.";
+        return;
+    }
+    fs::rename(st.out, target, ec);
+    if (ec) {
+        st.note = "The original is in the Trash; the new file couldn't take its name: " + ec.message();
+        return;
+    }
+    st.out = target;
+    m_out  = target;
+    st.note = "Replaced -- the original is in the Trash.";
 }
 
 void Shell::select(const std::string& id) {

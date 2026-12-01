@@ -53,6 +53,7 @@ struct JobStatus {
     std::int64_t             out_bytes = 0;
     double                   took = 0;     // seconds (Done / Failed)
     std::string              error;        // why (Unreadable / Failed)
+    std::string              note;         // s003: e.g. "the original couldn't go to the Trash"
 };
 
 class Queue {

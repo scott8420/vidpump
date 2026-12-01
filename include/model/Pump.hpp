@@ -13,6 +13,7 @@
 //          written as "Movie.h264.mkv.part" and renamed only on success
 
 #include "model/Media.hpp"
+#include "model/Settings.hpp"
 
 #include <functional>
 #include <string>
@@ -26,12 +27,22 @@ struct Recipe {
     std::string preset = "slow";
     int         stereo_kbps = 192;   // AAC for 1-2 channels
     int         multi_kbps  = 384;   // AAC for 3+ channels (5.1, 7.1)
+    bool        drop_image_subs = false;   // s003: leave PGS / VobSub / DVB out
 };
 
+// The recipe the settings ask for (s003).
+Recipe recipe_from(const Settings& s);
+
 // "dir/Movie.mkv" -> "dir/Movie.h264.mkv"; if that exists (exists() says so),
-// "dir/Movie.h264 (2).mkv", "(3)", ... Never the input itself.
+// "dir/Movie.h264 (2).mkv", "(3)", ... Never the input itself. With `folder`
+// (s003, Place::Folder) the same names, in that folder instead.
 std::string output_path(const std::string& input,
-                        const std::function<bool(const std::string&)>& exists);
+                        const std::function<bool(const std::string&)>& exists,
+                        const std::string& folder = {});
+
+// Replace-the-original (s003): the name the finished file takes once the
+// original is in the Trash -- "dir/Movie.mkv" (an .mp4 becomes .mkv).
+std::string replace_target(const std::string& input);
 
 // Where ffmpeg writes until it finishes: output + ".part".
 std::string part_path(const std::string& output);

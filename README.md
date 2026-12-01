@@ -20,6 +20,11 @@ surround (AAC tracks copied); every subtitle track and attachment kept. The
 result goes next to the original as `Movie.h264.mkv`, written as `.part` and
 renamed only when ffmpeg finishes. Stop removes the partial file.
 
+Settings (Ctrl+,): quality and speed; beside the original or all in one
+folder; **Replace the original** (off by default: when on, a finished video's
+original goes to the Trash and the new file takes its name); leave out image
+subtitles. Saved in `~/.config/vidpump/settings.json`.
+
 ## Build
 
 Fedora:

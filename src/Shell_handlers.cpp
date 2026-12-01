@@ -10,6 +10,8 @@
 #include <gtkmm/filelauncher.h>
 #include <giomm/liststore.h>
 
+#include <cmath>
+
 // Shell_handlers.cpp -- HANDLERS. What a user action does. Every change to
 // the list goes through model::queue (the journal's one door); the page's
 // state changes ask m_states first, so a double click can't start two runs.
@@ -160,6 +162,55 @@ bool Shell::on_close_request() {
         else close();
     });
     return true;
+}
+
+// Settings (s003). The widgets are the input; m_settings is the truth once
+// sanitized; it is saved at once and the page repainted from it (so a choice
+// the model refuses -- One folder with no folder -- shows as refused).
+void Shell::on_setting_changed() {
+    if (m_painting_settings) return;
+    model::Settings s = m_settings;
+    s.crf = int(std::lround(m_set_crf.get_value()));
+    const auto& p = model::presets();
+    if (const auto i = m_set_preset.get_selected(); i < p.size()) s.preset = p[i];
+    s.place = m_set_folder.get_active() ? model::Place::Folder : model::Place::Beside;
+    s.replace_original = m_set_replace.get_active();
+    s.drop_image_subs = m_set_subs_drop.get_active();
+    // "All in one folder" with no folder yet: ask for one, keep "beside" till then.
+    const bool wants_folder = s.place == model::Place::Folder && s.folder.empty();
+    s = model::sanitized(s);
+    if (!(s == m_settings)) {
+        m_settings = s;
+        std::string err;
+        if (!model::save_settings(m_settings_file, m_settings, &err))
+            show_error("Settings couldn't be saved.", err);
+        if (auto lg = log::get(log::Area::Shell))
+            lg->info("settings: crf {} preset {} place {} replace {} drop-image-subs {}", s.crf, s.preset,
+                     s.place == model::Place::Folder ? s.folder : "beside", s.replace_original, s.drop_image_subs);
+    }
+    paint_settings();
+    if (m_queue.count()) paint_detail();
+    if (wants_folder) on_pick_folder();
+}
+
+void Shell::on_pick_folder() {
+    auto dialog = Gtk::FileDialog::create();
+    dialog->set_title("Where Finished Videos Go");
+    if (!m_settings.folder.empty()) dialog->set_initial_folder(Gio::File::create_for_path(m_settings.folder));
+    dialog->select_folder(*this, [this, dialog](Glib::RefPtr<Gio::AsyncResult>& r) {
+        try {
+            if (auto f = dialog->select_folder_finish(r)) {
+                m_settings.folder = f->get_path();
+                m_settings.place = model::Place::Folder;
+                std::string err;
+                if (!model::save_settings(m_settings_file, m_settings, &err))
+                    show_error("Settings couldn't be saved.", err);
+            }
+        } catch (const Glib::Error&) {
+            // Cancelled: whatever was there stays.
+        }
+        paint_settings();
+    });
 }
 
 void Shell::on_dump_registry() { registry::dump(); }

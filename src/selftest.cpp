@@ -7,6 +7,7 @@
 #include "model/Media.hpp"
 #include "model/Pump.hpp"
 #include "model/Queue.hpp"
+#include "model/Settings.hpp"
 #include "model/Shortcuts.hpp"
 
 #include <algorithm>
@@ -380,6 +381,48 @@ int main() {
                   o == "e1.mkv,a.mp4,b.mkv,single.mkv,", o);
             fs::remove_all(root);
         }
+    }
+
+    // ── settings (s003) ──────────────────────────────────────────────────────
+    {
+        model::Settings d;
+        check("settings: defaults are the house recipe", d.crf == 20 && d.preset == "slow" &&
+              d.place == model::Place::Beside && !d.replace_original && !d.drop_image_subs);
+        model::Settings s;
+        s.crf = 18; s.preset = "medium"; s.place = model::Place::Folder; s.folder = "/srv/out";
+        s.replace_original = true; s.drop_image_subs = true;
+        check("settings: JSON round-trips", model::from_json(model::to_json(s)) == s);
+        std::string note;
+        auto bad = model::from_json(R"({"crf": 99, "preset": "ludicrous", "place": "folder", "folder": ""})", &note);
+        check("settings: out of range clamped, bad preset -> slow, folder with no folder -> beside",
+              bad.crf == model::kCrfMax && bad.preset == "slow" && bad.place == model::Place::Beside && !note.empty());
+        check("settings: garbage -> defaults", model::from_json("{{{", &note) == model::Settings{} && !note.empty());
+        auto part = model::from_json(R"({"crf": 22, "drop_image_subs": "yes"})");
+        check("settings: a missing / wrong-typed field keeps its default",
+              part.crf == 22 && !part.drop_image_subs && part.preset == "slow");
+        const auto path = (std::filesystem::temp_directory_path() / "vidpump_selftest" / "settings.json").string();
+        std::filesystem::remove_all(std::filesystem::path(path).parent_path());
+        check("settings: a missing file is the defaults", model::load_settings(path) == model::Settings{});
+        check("settings: save then load", model::save_settings(path, s) && model::load_settings(path) == s);
+        std::filesystem::remove_all(std::filesystem::path(path).parent_path());
+        check("settings: words", !model::crf_words(20).empty() && !model::preset_words("slow").empty());
+
+        auto r = model::recipe_from(s);
+        check("recipe: from the settings", r.crf == 18 && r.preset == "medium" && r.drop_image_subs);
+        auto m = *model::parse_probe(kHevc);
+        auto v = model::ffmpeg_args("/v/Movie.mkv", m, model::assess(m), r, "out.part");
+        check("recipe: CRF + preset reach ffmpeg", pair_of(v, "-crf", "18") && pair_of(v, "-preset", "medium"));
+        check("recipe: image subs dropped, text kept", !pair_of(v, "-map", "0:3") && pair_of(v, "-map", "0:4") &&
+              pair_of(v, "-c:s:0", "copy") && !has(v, "-c:s:1"), join(v));
+
+        std::set<std::string> disk;
+        auto exists = [&](const std::string& p) { return disk.count(p) > 0; };
+        check("place: one folder", model::output_path("/v/Movie.mkv", exists, "/srv/out") == "/srv/out/Movie.h264.mkv");
+        disk.insert("/srv/out/Movie.h264.mkv");
+        check("place: one folder, taken -> (2)",
+              model::output_path("/v/Movie.mkv", exists, "/srv/out") == "/srv/out/Movie.h264 (2).mkv");
+        check("replace: Movie.mkv keeps its name", model::replace_target("/v/Movie.mkv") == "/v/Movie.mkv");
+        check("replace: an .mp4 becomes .mkv", model::replace_target("/v/Clip.mp4") == "/v/Clip.mkv");
     }
 
     // ── the look: sidebar, tints, stylesheet ─────────────────────────────────

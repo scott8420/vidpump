@@ -11,10 +11,25 @@ namespace vidpump::model {
 
 namespace fs = std::filesystem;
 
-std::string output_path(const std::string& input,
-                        const std::function<bool(const std::string&)>& exists) {
+Recipe recipe_from(const Settings& raw) {
+    const Settings s = sanitized(raw);
+    Recipe r;
+    r.crf = s.crf;
+    r.preset = s.preset;
+    r.drop_image_subs = s.drop_image_subs;
+    return r;
+}
+
+std::string replace_target(const std::string& input) {
     const fs::path in(input);
-    const fs::path dir = in.parent_path();
+    return (in.parent_path() / (in.stem().string() + ".mkv")).string();
+}
+
+std::string output_path(const std::string& input,
+                        const std::function<bool(const std::string&)>& exists,
+                        const std::string& folder) {
+    const fs::path in(input);
+    const fs::path dir = folder.empty() ? in.parent_path() : fs::path(folder);
     const std::string stem = in.stem().string();
     for (int n = 1; n < 1000; ++n) {
         const std::string name =
@@ -47,7 +62,10 @@ std::vector<std::string> ffmpeg_args(const std::string& input, const MediaInfo& 
     // none of a kind through.
     if (mv) { v.push_back("-map"); v.push_back("0:" + std::to_string(mv->index)); }
     for (const auto& au : m.audio) { v.push_back("-map"); v.push_back("0:" + std::to_string(au.index)); }
-    for (const auto& s : m.subs)   { v.push_back("-map"); v.push_back("0:" + std::to_string(s.index)); }
+    std::vector<const SubStream*> subs;   // the ones kept, in order
+    for (const auto& s : m.subs)
+        if (!(r.drop_image_subs && s.image)) subs.push_back(&s);
+    for (const auto* s : subs) { v.push_back("-map"); v.push_back("0:" + std::to_string(s->index)); }
     if (m.attachments > 0) { v.push_back("-map"); v.push_back("0:t?"); }
     v.insert(v.end(), {"-map_metadata", "0", "-map_chapters", "0"});
 
@@ -76,9 +94,9 @@ std::vector<std::string> ffmpeg_args(const std::string& input, const MediaInfo& 
     }
 
     // Subtitles: copied; MP4's text track becomes SRT (MKV can't hold mov_text).
-    for (std::size_t i = 0; i < m.subs.size(); ++i) {
+    for (std::size_t i = 0; i < subs.size(); ++i) {
         const std::string sel = std::to_string(i);
-        v.insert(v.end(), {"-c:s:" + sel, m.subs[i].codec == "mov_text" ? "srt" : "copy"});
+        v.insert(v.end(), {"-c:s:" + sel, subs[i]->codec == "mov_text" ? "srt" : "copy"});
     }
     if (m.attachments > 0) v.insert(v.end(), {"-c:t", "copy"});
 

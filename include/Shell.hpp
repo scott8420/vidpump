@@ -4,6 +4,7 @@
 #include "model/Media.hpp"
 #include "model/Pump.hpp"
 #include "model/Queue.hpp"
+#include "model/Settings.hpp"
 #include "Runner.hpp"
 
 #include <gtkmm/applicationwindow.h>
@@ -61,6 +62,7 @@ private:
     void build_shell();                               // category: zone: window + header + body
     void build_nav();                                 // category: zone: the look's sidebar
     void build_convert_page();                        // category: zone: start / running / results
+    void build_settings_page();                       // category: zone: s003 -- quality, place, subtitles
     Glib::RefPtr<Gio::Menu> build_menu();             // category: zone: hamburger model
 
     // ── bindings ───────────────────────────────────────────────────────────
@@ -81,6 +83,8 @@ private:
     void on_again();                                  // category: handler: results -> the queue
     void on_show_in_files();                          // category: handler
     bool on_close_request() override;                 // category: handler: running? ask first
+    void on_setting_changed();                        // category: handler: any settings widget -> save
+    void on_pick_folder();                            // category: handler: the output folder
     void on_dump_registry();                          // category: handler
     void on_about();                                  // category: handler
     void on_shortcuts();                              // category: handler
@@ -93,6 +97,7 @@ private:
     void run_next();                                  // category: helper: the next Waiting row, or the results
     void pump_line(const std::string& line);          // category: helper
     void pump_finished(bool ok, bool stopped, const std::string& err);   // category: helper
+    void replace_original(const std::string& id);     // category: helper: s003 -- original to the Trash, take its name
     void select(const std::string& id);               // category: helper: the selection (after a repaint)
     void update_actions();                            // category: helper: grey what can't run now
     void show_error(const std::string& heading, const std::string& detail);   // category: helper
@@ -105,6 +110,7 @@ private:
     void paint_progress();                            // category: paint: the running state
     void paint_results();                             // category: paint: the batch's results
     void show_state();                                // category: paint: the stack child from m_states
+    void paint_settings();                            // category: paint: widgets + words from m_settings
 
     // Titlebar.
     widgets::Button     m_logo_button;
@@ -143,6 +149,21 @@ private:
     bool                m_painting = false;    // a repaint selects rows: not a user choice
     bool                m_repaint_queued = false;
     std::string         m_probing;             // the row ffprobe is looking at ("" = none)
+
+    // The settings page (s003). Not journaled -- preferences, not the
+    // queue (ARC s003, call 1). Saved on every change.
+    model::Settings     m_settings;
+    std::string         m_settings_file;
+    bool                m_painting_settings = false;
+    widgets::Scale      m_set_crf;
+    widgets::Label      m_set_crf_words;
+    widgets::DropDown   m_set_preset;
+    widgets::Label      m_set_preset_words;
+    widgets::CheckButton m_set_beside, m_set_folder;
+    widgets::Button     m_set_folder_pick;
+    widgets::Switch     m_set_replace;
+    widgets::Label      m_set_replace_words;
+    widgets::CheckButton m_set_subs_keep, m_set_subs_drop;
 
     // The tools.
     std::string m_tools_problem;

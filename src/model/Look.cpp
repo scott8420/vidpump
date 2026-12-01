@@ -55,6 +55,8 @@ std::vector<NavEntry> vidpump_nav() {
     return {
         {true,  "",        "",                       "PUMP",    ""},
         {false, "convert", "media-playback-start-symbolic", "Convert", "sky"},
+        {true,  "",         "",                       "SETUP",    ""},
+        {false, "settings", "emblem-system-symbolic", "Settings", "violet"},
     };
 }
 

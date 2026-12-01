@@ -125,6 +125,7 @@ const std::vector<ShortcutSpec>& shortcut_registry() {
         {"General", "win.shortcuts", {"<Ctrl>question", "<Ctrl>slash"}, "",
          "Keyboard shortcuts (this window)"},
         {"General", "win.about",     {"F1"}, "", "About Vidpump"},
+        {"General", "win.settings",  {"<Ctrl>comma"}, "", "Settings"},
         {"General", "win.quit",      {"<Ctrl>q"}, "", "Quit"},
 
         // ── Queue ─────────────────────────────────────────────────────────────

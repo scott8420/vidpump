@@ -277,8 +277,10 @@ void Shell::paint_detail() {
             if (const auto l = lang_or(s.lang); !l.empty()) sub += " · " + l;
             if (s.forced) sub += " (forced)";
         }
+        const bool drop = image && m_settings.drop_image_subs && !skip;
         row->append(*card("Subtitles", m.subs.empty() ? "None" : std::to_string(m.subs.size()), sub,
-                          m.subs.empty() ? "" : image ? "image" : "kept", image ? "note" : "ok"));
+                          m.subs.empty() ? "" : drop ? "image dropped" : image ? "image" : "kept",
+                          drop ? "dim" : image ? "note" : "ok"));
     }
     {
         const std::string c = m.container == "matroska" ? "MKV" : m.container == "mov" ? "MP4"
@@ -290,7 +292,10 @@ void Shell::paint_detail() {
 
     std::string words = a.headline;
     for (const auto& n : a.notes) words += "  " + n;
-    if (st.state == JobState::Done) words = "Done in " + model::format_duration(st.took) + ": " + st.out;
+    if (st.state == JobState::Done) {
+        words = "Done in " + model::format_duration(st.took) + ": " + st.out;
+        if (!st.note.empty()) words += "\n" + st.note;
+    }
     auto* say = label(words, st.state == JobState::Done ? "ok" : skip ? "note" : "dim");
     say->set_selectable(st.state == JobState::Done);
     m_detail.append(*say);
@@ -407,6 +412,33 @@ void Shell::paint_results() {
     back->set_action_name("win.again");
     bar->append(*back);
     m_results.append(*bar);
+}
+
+void Shell::paint_settings() {
+    m_painting_settings = true;
+    const auto& s = m_settings;
+    m_set_crf.set_value(s.crf);
+    m_set_crf_words.set_text(model::crf_words(s.crf));
+    const auto& p = model::presets();
+    for (std::size_t i = 0; i < p.size(); ++i)
+        if (p[i] == s.preset) m_set_preset.set_selected(guint(i));
+    m_set_preset_words.set_text(model::preset_words(s.preset));
+    (s.place == model::Place::Folder ? m_set_folder : m_set_beside).set_active(true);
+    m_set_folder_pick.set_label(s.folder.empty() ? "Choose..." : fs::path(s.folder).filename().string());
+    if (!s.folder.empty()) m_set_folder_pick.set_tooltip_text(s.folder);
+    m_set_replace.set_active(s.replace_original);
+    // Replacing puts the new file where the original was: the place is moot.
+    m_set_beside.set_sensitive(!s.replace_original);
+    m_set_folder.set_sensitive(!s.replace_original);
+    m_set_folder_pick.set_sensitive(!s.replace_original);
+    m_set_replace_words.set_text(s.replace_original
+        ? "On: when a video is done, the original goes to the Trash and the new file takes its name "
+          "(Movie.mkv). If the Trash can't take it, the original stays and the new file keeps .h264."
+        : "Off: the original is never touched.");
+    m_set_replace_words.remove_css_class("note");
+    if (s.replace_original) m_set_replace_words.add_css_class("note");
+    (s.drop_image_subs ? m_set_subs_drop : m_set_subs_keep).set_active(true);
+    m_painting_settings = false;
 }
 
 void Shell::show_state() {

@@ -20,6 +20,7 @@ add_library(vidpump_model STATIC
     src/model/Media.cpp       # ffprobe JSON -> MediaInfo -> the verdict
     src/model/Pump.cpp        # output naming, the ffmpeg command, progress
     src/model/Queue.cpp       # the list of videos + its undoable verbs (s002)
+    src/model/Settings.cpp    # the recipe's knobs + where files go, JSON (s003)
     src/model/Look.cpp        # the look stone: page states, the sidebar as data
     src/model/Shortcuts.cpp   # the shortcut registry (one list, two consumers)
 )

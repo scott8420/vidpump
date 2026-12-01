@@ -5,6 +5,7 @@
 #include <gtkmm/headerbar.h>
 #include <gtkmm/image.h>
 #include <gtkmm/scrolledwindow.h>
+#include <gtkmm/stringlist.h>
 
 // Shell_zones.cpp -- ZONES. The window, the header, the look's sidebar, and the
 // Convert page's three states. Contents that change are painted by helpers.
@@ -254,6 +255,106 @@ void Shell::build_convert_page() {  // zone: start / running / results
     m_pages.add(m_conv, "convert");
 }
 
+// The Settings page (s003): four cards, each a group of choices. Every widget
+// calls on_setting_changed (wired in bind_actions), which saves at once.
+void Shell::build_settings_page() {  // zone
+    Gtk::Widget* outer = nullptr;
+    auto* col = column(outer);
+    col->set_valign(Gtk::Align::START);
+    col->set_size_request(600, -1);
+
+    auto* title = Gtk::make_managed<Gtk::Label>("Settings");
+    title->add_css_class("hero-title");
+    title->set_xalign(0.0f);
+    col->append(*title);
+
+    auto section = [&](const char* heading, const char* sub) {
+        auto* c = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 8);
+        c->add_css_class("card");
+        auto* h = Gtk::make_managed<Gtk::Label>(heading);
+        h->add_css_class("card-title");
+        h->set_xalign(0.0f);
+        c->append(*h);
+        if (sub) {
+            auto* s = Gtk::make_managed<Gtk::Label>(sub);
+            s->add_css_class("card-sub");
+            s->set_xalign(0.0f);
+            s->set_wrap(true);
+            c->append(*s);
+        }
+        col->append(*c);
+        return c;
+    };
+
+    {
+        auto* c = section("Quality", "Lower numbers look better and make bigger files.");
+        m_set_crf.set_range(model::kCrfMin, model::kCrfMax);
+        m_set_crf.set_increments(1, 2);
+        m_set_crf.set_digits(0);
+        m_set_crf.set_round_digits(0);
+        m_set_crf.set_draw_value(true);
+        m_set_crf.set_value_pos(Gtk::PositionType::LEFT);
+        m_set_crf.set_hexpand(true);
+        for (int mark : {18, 20, 23})
+            m_set_crf.add_mark(mark, Gtk::PositionType::BOTTOM, std::to_string(mark));
+        m_set_crf_words.add_css_class("dim");
+        m_set_crf_words.set_xalign(0.0f);
+        c->append(m_set_crf);
+        c->append(m_set_crf_words);
+    }
+    {
+        auto* c = section("Speed", "How hard the encoder works. Slower is smaller at the same quality.");
+        std::vector<Glib::ustring> names(model::presets().begin(), model::presets().end());
+        m_set_preset.set_model(Gtk::StringList::create(names));
+        m_set_preset.set_halign(Gtk::Align::START);
+        m_set_preset_words.add_css_class("dim");
+        m_set_preset_words.set_xalign(0.0f);
+        c->append(m_set_preset);
+        c->append(m_set_preset_words);
+    }
+    {
+        auto* c = section("Where finished files go", nullptr);
+        m_set_folder.set_group(m_set_beside);
+        auto* folder_row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 10);
+        folder_row->append(m_set_folder);
+        m_set_folder_pick.add_css_class("ghost");
+        m_set_folder_pick.add_css_class("small");
+        m_set_folder_pick.set_tooltip_text("Choose the folder");
+        folder_row->append(m_set_folder_pick);
+        c->append(m_set_beside);
+        c->append(*folder_row);
+
+        auto* rep = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 10);
+        rep->set_margin_top(8);
+        auto* rl = Gtk::make_managed<Gtk::Label>("Replace the original");
+        rl->set_xalign(0.0f);
+        rl->set_hexpand(true);
+        rep->append(*rl);
+        m_set_replace.set_valign(Gtk::Align::CENTER);
+        rep->append(m_set_replace);
+        c->append(*rep);
+        m_set_replace_words.add_css_class("dim");
+        m_set_replace_words.set_xalign(0.0f);
+        m_set_replace_words.set_wrap(true);
+        c->append(m_set_replace_words);
+    }
+    {
+        auto* c = section("Subtitles",
+                          "A browser that shows image subtitles makes the server burn them into the "
+                          "picture -- the same slowdown as HEVC.");
+        m_set_subs_drop.set_group(m_set_subs_keep);
+        c->append(m_set_subs_keep);
+        c->append(m_set_subs_drop);
+    }
+    auto* foot = Gtk::make_managed<Gtk::Label>(
+        "Changes apply from the next file converted. Saved as you go.");
+    foot->add_css_class("dim");
+    foot->set_xalign(0.0f);
+    col->append(*foot);
+
+    m_pages.add(*outer, "settings");
+}
+
 Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     auto menu = Gio::Menu::create();
     // Edit: Undo / Redo, re-labelled live by update_actions ("Undo Add 3 Videos").
@@ -272,6 +373,7 @@ Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     run->append("_Stop", "win.stop");
     menu->append_section(run);
     auto general = Gio::Menu::create();
+    general->append("_Settings", "win.settings");
     general->append("_Keyboard Shortcuts", "win.shortcuts");
     general->append("_About Vidpump", "win.about");
     general->append("_Quit", "win.quit");

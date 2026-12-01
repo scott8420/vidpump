@@ -97,6 +97,9 @@ private:
     void run_next();                                  // category: helper: the next Waiting row, or the results
     void pump_line(const std::string& line);          // category: helper
     void pump_finished(bool ok, bool stopped, const std::string& err);   // category: helper
+    void restore_queue();                             // category: helper: s004 -- last run's queue back
+    void save_queue();                                // category: helper: s004 -- after every change
+    void notify_batch(int done, int failed, std::int64_t before, std::int64_t after);   // category: helper: s004
     void replace_original(const std::string& id);     // category: helper: s003 -- original to the Trash, take its name
     void select(const std::string& id);               // category: helper: the selection (after a repaint)
     void update_actions();                            // category: helper: grey what can't run now
@@ -149,6 +152,7 @@ private:
     bool                m_painting = false;    // a repaint selects rows: not a user choice
     bool                m_repaint_queued = false;
     std::string         m_probing;             // the row ffprobe is looking at ("" = none)
+    std::string         m_queue_file;          // s004: ~/.local/share/vidpump/queue.json
 
     // The settings page (s003). Not journaled -- preferences, not the
     // queue (ARC s003, call 1). Saved on every change.

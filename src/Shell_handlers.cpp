@@ -111,6 +111,7 @@ void Shell::on_redo() {
 void Shell::on_convert() {
     if (m_runner.running() || m_queue.next_waiting().empty()) return;
     if (!m_states.begin()) return;
+    if (auto app = get_application()) app->withdraw_notification("batch");
     m_batch.clear();
     m_batch_total = int(m_queue.in_state(model::JobState::Waiting).size());
     m_batch_at = 0;

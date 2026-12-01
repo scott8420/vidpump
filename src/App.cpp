@@ -32,6 +32,8 @@ App::App() : Gtk::Application("io.github.scott8420.Vidpump", Gio::Application::F
 // shortcuts window renders, so a key and its advertised row can't drift.
 void App::on_startup() {
     Gtk::Application::on_startup();
+    // The batch notification's click (s004): bring the window back.
+    add_action("show", [this] { ensure_shell().present(); });
     for (const auto& s : model::shortcut_registry()) {
         if (s.action.empty() || s.accels.empty()) continue;
         std::vector<Glib::ustring> accels(s.accels.begin(), s.accels.end());

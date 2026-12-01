@@ -23,6 +23,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace vidpump::model {
@@ -86,6 +87,12 @@ public:
 
     // ── the one-door guard (the selftest counts writes made around it) ──────
     void set_door(std::function<bool()> open) { m_door = std::move(open); }
+    // A restore at startup is not a user choice and not undoable: say so, by scope.
+    struct Loading {
+        explicit Loading(Queue& q) : m_q(q) { ++m_q.m_loading; }
+        ~Loading() { --m_q.m_loading; }
+        Queue& m_q;
+    };
     int  strays() const { return m_strays; }
     void set_on_change(std::function<void()> f) { m_changed = std::move(f); }
 
@@ -94,6 +101,7 @@ private:
     std::map<Id, JobStatus> m_status;
     int                     m_next = 1;
     int                     m_strays = 0;
+    int                     m_loading = 0;
     std::function<bool()>   m_door;
     std::function<void()>   m_changed;
 };
@@ -125,6 +133,26 @@ Queue::Id neighbour(const Queue& q, const Queue::Id& id);
 std::string file_name(const std::string& path);
 
 }  // namespace queue
+
+// ── the queue across a restart (s004) ──────────────────────────────────────
+// What is saved: each row's path, and -- for the rows whose outcome is
+// history (Done, Failed) -- the outcome; for a Running row, its .part, so a
+// crash's leftover can be cleaned. Everything else is looked at again.
+//
+// running_part: the .part a converting row was writing (saved so the next
+// start can remove it).
+std::string queue_to_json(const Queue& q, const std::string& running_part = {});
+
+// Restore into an EMPTY queue (Loading scope: no undo step). Done / Failed
+// rows come back as they were; every other row comes back Probing (looked at
+// again: the file may have changed). Returns the stale .part paths to remove.
+// *note says what was off, if anything.
+std::vector<std::string> restore_queue(Queue& q, std::string_view json, std::string* note = nullptr);
+
+// File I/O (tmp + rename). Missing file: nothing restored.
+bool save_queue(const std::string& path, const Queue& q, const std::string& running_part,
+                std::string* err = nullptr);
+std::vector<std::string> load_queue(const std::string& path, Queue& q, std::string* note = nullptr);
 
 // ── what a folder holds ─────────────────────────────────────────────────────
 // Is this a video by its extension? (.mkv .mp4 .m4v .mov .avi .webm .ts

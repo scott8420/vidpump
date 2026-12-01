@@ -93,7 +93,13 @@ std::string row_line(const model::JobStatus& s) {
         std::string last = model::tail_lines(s.error, 1);
         return (s.state == JobState::Failed ? "Failed: " : "Can't read: ") + last;
     }
-    if (!s.info) return "";
+    if (!s.info) {
+        // A row restored as Done is not probed again: say what it became.
+        if (s.state == JobState::Done)
+            return "Converted  \u2192  " + model::format_size(s.out_bytes) + "  \u00b7  " +
+                   fs::path(s.out).filename().string();
+        return "";
+    }
     const auto& m = *s.info;
     std::string o;
     if (const auto* v = m.main_video()) {
@@ -120,6 +126,7 @@ void Shell::queue_repaint() {
     m_repaint_queued = true;
     Glib::signal_idle().connect_once([this] {
         m_repaint_queued = false;
+        save_queue();   // s004: every change, once per idle
         if (!m_sel.empty() && !m_queue.get(m_sel))
             m_sel = m_queue.count() ? m_queue.ids().front() : std::string{};
         paint_start();
@@ -231,7 +238,16 @@ void Shell::paint_detail() {
         m_detail.append(*box);
         return;
     }
-    if (!st.info) return;
+    if (!st.info) {
+        // A restored Done row whose original is gone (Replace put it in the
+        // Trash): no cards to draw, just what happened.
+        if (st.state == JobState::Done) {
+            auto* say = label("Done: " + st.out + (st.note.empty() ? "" : "\n" + st.note), "ok");
+            say->set_selectable(true);
+            m_detail.append(*say);
+        }
+        return;
+    }
     const auto& m = *st.info;
     const auto& a = st.assess;
     const bool skip = a.verdict == model::Verdict::Skip;
@@ -356,6 +372,7 @@ void Shell::paint_results() {
     }
     m_out = last_out;
     const bool clean = failed == 0 && done > 0;
+    notify_batch(done, failed, before, after);
 
     auto* hero = Gtk::make_managed<Gtk::Image>();
     hero->set_from_icon_name(clean ? "vidpump-hero-done" : "dialog-warning-symbolic");

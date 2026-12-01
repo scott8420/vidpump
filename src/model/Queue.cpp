@@ -1,8 +1,12 @@
 #include "model/Queue.hpp"
 
+#include <json.hpp>
+
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <set>
 
 // model/Queue.cpp -- the list, the verbs, folders. No GTK.
@@ -32,7 +36,7 @@ std::optional<Job> Queue::get(const Id& id) const {
 }
 
 void Queue::put(const Id& id, const std::optional<Job>& v) {
-    if (m_door && !m_door()) ++m_strays;
+    if (m_loading == 0 && m_door && !m_door()) ++m_strays;
     if (v) m_jobs[id] = *v;
     else   m_jobs.erase(id);
     if (m_changed) m_changed();
@@ -177,6 +181,100 @@ Queue::Id neighbour(const Queue& q, const Queue::Id& id) {
 }
 
 }  // namespace queue
+
+// ── save / restore ──────────────────────────────────────────────────────────
+std::string queue_to_json(const Queue& q, const std::string& running_part) {
+    using nlohmann::json;
+    json rows = json::array();
+    for (const auto& id : q.ids()) {
+        json r = {{"path", q.get(id)->path}};
+        if (const auto* s = q.find_status(id)) {
+            r["state"] = job_state_name(s->state);
+            if (s->state == JobState::Done) {
+                r["out"] = s->out;
+                r["out_bytes"] = s->out_bytes;
+                r["took"] = s->took;
+                if (!s->note.empty()) r["note"] = s->note;
+            } else if (s->state == JobState::Failed) {
+                r["error"] = s->error;
+            } else if (s->state == JobState::Running && !running_part.empty()) {
+                r["part"] = running_part;
+            }
+        }
+        rows.push_back(std::move(r));
+    }
+    return json{{"version", 1}, {"rows", rows}}.dump(2) + "\n";
+}
+
+std::vector<std::string> restore_queue(Queue& q, std::string_view text, std::string* note) {
+    using nlohmann::json;
+    std::vector<std::string> stale;
+    json j;
+    try { j = json::parse(text); } catch (const std::exception&) {
+        if (note) *note = "the saved queue was unreadable -- starting empty";
+        return stale;
+    }
+    auto rows = j.find("rows");
+    if (!j.is_object() || rows == j.end() || !rows->is_array()) {
+        if (note) *note = "the saved queue had no rows";
+        return stale;
+    }
+    Queue::Loading load(q);
+    double pos = q.pos_end();
+    for (const auto& r : *rows) {
+        if (!r.is_object() || !r.contains("path") || !r["path"].is_string()) continue;
+        const std::string path = r["path"].get<std::string>();
+        if (path.empty() || q.has_path(path)) continue;
+        const auto id = q.fresh_id();
+        q.put(id, Job{path, pos});
+        pos += 1;
+        auto& st = q.status(id);
+        const std::string state = r.value("state", "");
+        if (state == "done") {
+            st.state = JobState::Done;
+            st.out = r.value("out", "");
+            st.out_bytes = r.value("out_bytes", std::int64_t{0});
+            st.took = r.value("took", 0.0);
+            st.note = r.value("note", "");
+        } else if (state == "failed") {
+            st.state = JobState::Failed;
+            st.error = r.value("error", "");
+        } else {
+            st.state = JobState::Probing;   // look again: the file may have changed
+            if (state == "running") {
+                const std::string part = r.value("part", "");
+                // Only ever a .part of ours: never hand anything else to a delete.
+                if (part.ends_with(".mkv.part") && part.find(".h264") != std::string::npos)
+                    stale.push_back(part);
+            }
+        }
+    }
+    return stale;
+}
+
+bool save_queue(const std::string& path, const Queue& q, const std::string& running_part, std::string* err) {
+    std::error_code ec;
+    const fs::path p(path);
+    if (p.has_parent_path()) fs::create_directories(p.parent_path(), ec);
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::trunc);
+        if (!f) { if (err) *err = "can't write " + tmp; return false; }
+        f << queue_to_json(q, running_part);
+        if (!f) { if (err) *err = "write failed: " + tmp; return false; }
+    }
+    fs::rename(tmp, path, ec);
+    if (ec) { if (err) *err = ec.message(); return false; }
+    return true;
+}
+
+std::vector<std::string> load_queue(const std::string& path, Queue& q, std::string* note) {
+    std::ifstream f(path);
+    if (!f) return {};
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return restore_queue(q, ss.str(), note);
+}
 
 bool looks_like_video(const std::string& path) {
     std::string name = fs::path(path).filename().string();

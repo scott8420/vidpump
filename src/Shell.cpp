@@ -71,11 +71,13 @@ void Shell::build_ui() {
     build_settings_page(); // zone
     build_nav();           // zone: after the pages it selects
     bind_actions();        // bindings: also wires queue <-> journal <-> UI
+    restore_queue();       // s004: what was on the list last time (no undo step)
     paint_start();
     paint_settings();
     show_state();
     update_actions();
     check_tools();         // async: ffmpeg -encoders
+    probe_next();          // the restored rows are looked at again
     if (auto lg = log::get(log::Area::Shell)) lg->info("ready");
 }
 

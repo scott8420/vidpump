@@ -3,6 +3,8 @@
 
 #include <gtkmm/alertdialog.h>
 #include <giomm/file.h>
+#include <giomm/notification.h>
+#include <gtkmm/application.h>
 #include <glibmm/main.h>
 #include <glibmm/miscutils.h>
 
@@ -101,7 +103,12 @@ void Shell::probe_done(const std::string& id, bool ok, const std::string& out, c
     std::optional<model::MediaInfo> info;
     if (ok) info = model::parse_probe(out, &why);
     else    why = model::tail_lines(err, 4);
-    if (!info) {
+    // A restored Done / Failed row is probed only for its cards: its outcome
+    // is history and stays.
+    const bool history = st.state == model::JobState::Done || st.state == model::JobState::Failed;
+    if (history) {
+        if (info) { st.info = std::move(info); st.assess = model::assess(*st.info); }
+    } else if (!info) {
         st.state = model::JobState::Unreadable;
         st.error = why.empty() ? "ffprobe couldn't read it." : why;
     } else {
@@ -134,6 +141,7 @@ void Shell::run_next() {
         m_states.finish();
         if (auto lg = log::get(log::Area::Pump)) lg->info("batch: finished");
         paint_results();
+        queue_repaint();   // saves the outcomes
         show_state();
         update_actions();
         if (m_quitting) close();
@@ -182,6 +190,7 @@ void Shell::run_next() {
         : std::string{});
     m_run_name.set_text(fs::path(path).filename().string() + "  →  " + fs::path(m_out).filename().string());
     paint_progress();
+    save_queue();   // the .part on record: a crash's leftover is removed next start
     update_actions();
 }
 
@@ -210,6 +219,7 @@ void Shell::pump_finished(bool ok, bool stopped, const std::string& err) {
         m_just_stopped = true;
         if (auto lg = log::get(log::Area::Pump)) lg->info("stopped after {:.0f} s; .part removed", st.took);
         m_states.stop();                          // running -> start: the queue
+        queue_repaint();                          // saves: the row is waiting again
         paint_start();
         show_state();
         update_actions();
@@ -232,6 +242,54 @@ void Shell::pump_finished(bool ok, bool stopped, const std::string& err) {
         lg->info("{} {} in {:.0f} s", id, ok ? "done" : "FAILED", st.took);
     queue_repaint();
     run_next();
+}
+
+// ── the queue across a restart (s004) ───────────────────────────────────────
+// Saved after every change (queue_repaint's idle), restored once at startup:
+// Done / Failed rows as they were, the rest looked at again. A .part left by
+// a run that never finished (a crash, a power cut) is removed.
+void Shell::restore_queue() {
+    m_queue_file = Glib::build_filename(Glib::get_user_data_dir(), "vidpump", "queue.json");
+    std::string note;
+    const auto stale = model::load_queue(m_queue_file, m_queue, &note);
+    for (const auto& part : stale) {
+        std::error_code ec;
+        if (fs::remove(part, ec) && !ec)
+            if (auto lg = log::get(log::Area::Pump)) lg->info("removed a leftover {}", part);
+    }
+    if (auto lg = log::get(log::Area::App))
+        lg->info("queue: {} row(s) back from {}{}", m_queue.count(), m_queue_file,
+                 note.empty() ? "" : " (" + note + ")");
+    if (m_queue.count()) {
+        m_sel = m_queue.ids().front();
+        queue_repaint();
+    }
+}
+
+void Shell::save_queue() {
+    if (m_queue_file.empty()) return;
+    std::string err;
+    if (!model::save_queue(m_queue_file, m_queue, m_run_id.empty() ? std::string{} : m_part, &err))
+        if (auto lg = log::get(log::Area::App)) lg->warn("queue not saved: {}", err);
+}
+
+// A batch runs for hours while you're elsewhere: say when it's done. Clicking
+// the notification brings the window back (app.show).
+void Shell::notify_batch(int done, int failed, std::int64_t before, std::int64_t after) {
+    auto app = get_application();
+    if (!app) return;
+    std::string title = done == 1 ? "1 video converted" : std::to_string(done) + " videos converted";
+    if (done == 0) title = "Nothing converted";
+    std::string body;
+    if (failed) body = std::to_string(failed) + " failed. ";
+    if (done && before > 0)
+        body += model::format_size(before) + " to " + model::format_size(after) + ".";
+    auto n = Gio::Notification::create(title);
+    if (!body.empty()) n->set_body(body);
+    n->set_default_action("app.show");
+    if (failed) n->set_priority(Gio::Notification::Priority::HIGH);
+    app->send_notification("batch", n);
+    if (auto lg = log::get(log::Area::Shell)) lg->info("notified: {} -- {}", title, body);
 }
 
 // Replace the original (s003, a switch, off by default): the original goes to

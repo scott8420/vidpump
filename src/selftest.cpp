@@ -425,6 +425,59 @@ int main() {
         check("replace: an .mp4 becomes .mkv", model::replace_target("/v/Clip.mp4") == "/v/Clip.mkv");
     }
 
+    // ── the queue across a restart (s004) ────────────────────────────────────
+    {
+        model::Queue q;
+        model::QueueJournal j{q};
+        q.set_door([&j] { return j.open(); });
+        auto ids = model::queue::add(j, q, {"/v/A.mkv", "/v/B.mkv", "/v/C.mkv", "/v/D.mkv", "/v/E.mkv"});
+        q.status(ids[0]).state = model::JobState::Done;
+        q.status(ids[0]).out = "/v/A.h264.mkv";
+        q.status(ids[0]).out_bytes = 1234;
+        q.status(ids[0]).note = "Replaced";
+        q.status(ids[1]).state = model::JobState::Failed;
+        q.status(ids[1]).error = "boom";
+        q.status(ids[2]).state = model::JobState::Running;
+        q.status(ids[3]).state = model::JobState::Waiting;
+        q.status(ids[4]).state = model::JobState::Skipped;
+        const auto text = model::queue_to_json(q, "/v/C.h264.mkv.part");
+
+        model::Queue r;
+        model::QueueJournal rj{r};
+        r.set_door([&rj] { return rj.open(); });
+        std::string note;
+        const auto stale = model::restore_queue(r, text, &note);
+        std::string order;
+        for (const auto& id : r.ids()) order += model::queue::file_name(r.get(id)->path) + ",";
+        check("resume: every row, in order", order == "A.mkv,B.mkv,C.mkv,D.mkv,E.mkv,", order);
+        const auto rid = r.ids();
+        check("resume: done comes back done, with its file",
+              r.status(rid[0]).state == model::JobState::Done && r.status(rid[0]).out == "/v/A.h264.mkv" &&
+              r.status(rid[0]).out_bytes == 1234 && r.status(rid[0]).note == "Replaced");
+        check("resume: failed comes back failed, with why",
+              r.status(rid[1]).state == model::JobState::Failed && r.status(rid[1]).error == "boom");
+        check("resume: running / waiting / skipped are looked at again",
+              r.status(rid[2]).state == model::JobState::Probing &&
+              r.status(rid[3]).state == model::JobState::Probing &&
+              r.status(rid[4]).state == model::JobState::Probing);
+        check("resume: the running row's .part is handed back for removal",
+              stale.size() == 1 && stale[0] == "/v/C.h264.mkv.part");
+        check("resume: no undo step, no stray", !rj.can_undo() && r.strays() == 0 && note.empty());
+        model::Queue g;
+        check("resume: garbage -> empty, said", model::restore_queue(g, "nope", &note).empty() &&
+              g.count() == 0 && !note.empty());
+        auto evil = model::queue_to_json(q, "/home/me/Documents/thesis.odt");
+        model::Queue e;
+        check("resume: only our own .part is ever offered for removal",
+              model::restore_queue(e, evil).empty());
+        const auto path = (std::filesystem::temp_directory_path() / "vidpump_selftest_q" / "queue.json").string();
+        std::filesystem::remove_all(std::filesystem::path(path).parent_path());
+        model::Queue f;
+        check("resume: save then load", model::save_queue(path, q, "") &&
+              model::load_queue(path, f).empty() && f.count() == 5);
+        std::filesystem::remove_all(std::filesystem::path(path).parent_path());
+    }
+
     // ── the look: sidebar, tints, stylesheet ─────────────────────────────────
     {
         namespace look = model::look;

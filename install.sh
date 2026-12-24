@@ -3,6 +3,7 @@
 # install.sh -- install Vidpump.
 #
 #   ./install.sh                 into ~/.local (no sudo)
+#   ./install.sh --release   build an optimised copy in build-release/, install that
 #   ./install.sh --system        into /usr/local (sudo)
 #   ./install.sh --prefix DIR    anywhere
 #   ./install.sh --build         build first (otherwise build/ must exist)
@@ -15,6 +16,16 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
+# --release (see above) may go anywhere on the line: note it, drop it from the
+# options the rest of this script reads.
+RELEASE=0
+BUILD_TREE=build
+rel_args=()
+for a in "$@"; do
+    if [ "$a" = --release ]; then RELEASE=1; BUILD_TREE=build-release; else rel_args+=("$a"); fi
+done
+set -- ${rel_args[@]+"${rel_args[@]}"}
+
 APP=vidpump
 APP_ID=io.github.scott8420.Vidpump
 PREFIX="$HOME/.local"
@@ -24,14 +35,20 @@ while [ $# -gt 0 ]; do
         --system) PREFIX=/usr/local ;;
         --prefix) PREFIX="${2:?--prefix needs a directory}"; shift ;;
         --build)  BUILD=1 ;;
-        -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
     shift
 done
 
-[ "$BUILD" = 1 ] && ./build.sh
-[ -x "build/$APP" ] || { echo "No build/$APP -- run ./build.sh (or ./install.sh --build)." >&2; exit 1; }
+if [ "$RELEASE" = 1 ]; then
+    [ "${SKIP_DEPS:-0}" = 1 ] || ./build.sh --deps
+    cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+    cmake --build build-release --target vidpump -j"$(nproc)"
+else
+    [ "$BUILD" = 1 ] && ./build.sh
+fi
+[ -x "$BUILD_TREE/$APP" ] || { echo "No $BUILD_TREE/$APP -- run ./build.sh (or ./install.sh --build)." >&2; exit 1; }
 
 SUDO=""
 mkdir -p "$PREFIX" 2>/dev/null || true
@@ -46,7 +63,7 @@ MANIFEST="$SHARE/$APP/install-manifest.txt"
 $SUDO mkdir -p "$BIN" "$APPS" "$ICONS/scalable/apps" "$ICONS/symbolic/apps" "$SHARE/$APP"
 
 # Copy beside, then rename: a running Vidpump keeps its old file.
-$SUDO install -m 755 "build/$APP" "$BIN/.$APP.new"
+$SUDO install -m 755 "$BUILD_TREE/$APP" "$BIN/.$APP.new"
 $SUDO mv -f "$BIN/.$APP.new" "$BIN/$APP"
 sed "s|@BINDIR@|$BIN|g" "data/$APP_ID.desktop.in" | $SUDO tee "$APPS/$APP_ID.desktop" >/dev/null
 $SUDO install -m 644 "data/$APP_ID.svg" "$ICONS/scalable/apps/$APP_ID.svg"
